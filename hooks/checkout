@@ -111,9 +111,9 @@ fetch_target_commit() {
   local pr="${BUILDKITE_PULL_REQUEST:-false}"
 
   if [[ -n "$refspec" ]]; then
-    git fetch --no-tags --depth "$DEPTH" -- origin "$refspec"
+    git fetch --no-tags --depth "$DEPTH" -- origin "$refspec" || return $?
     if [[ "$commit" == "HEAD" || -z "$commit" ]]; then
-      git rev-parse FETCH_HEAD
+      git rev-parse FETCH_HEAD || return $?
     else
       printf '%s\n' "$commit"
     fi
@@ -124,17 +124,17 @@ fetch_target_commit() {
     if [[ "$pr" != "false" && -n "$pr" ]]; then
       if ! git fetch --no-tags --depth "$DEPTH" -- origin "refs/pull/${pr}/head" 2>/dev/null; then
         if [[ -n "$branch" ]]; then
-          git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+          git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}" || return $?
         else
           return 1
         fi
       fi
     elif [[ -n "$branch" ]]; then
-      git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+      git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}" || return $?
     else
-      git fetch --no-tags --depth "$DEPTH" -- origin HEAD
+      git fetch --no-tags --depth "$DEPTH" -- origin HEAD || return $?
     fi
-    git rev-parse FETCH_HEAD
+    git rev-parse FETCH_HEAD || return $?
     return 0
   fi
 
@@ -145,9 +145,9 @@ fetch_target_commit() {
 
   # Fallback for remotes that disallow direct SHA fetch.
   if [[ "$pr" != "false" && -n "$pr" ]]; then
-    git fetch --no-tags --depth "$DEPTH" -- origin "refs/pull/${pr}/head"
+    git fetch --no-tags --depth "$DEPTH" -- origin "refs/pull/${pr}/head" || return $?
   elif [[ -n "$branch" ]]; then
-    git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+    git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}" || return $?
   else
     return 1
   fi
@@ -179,11 +179,11 @@ run_checkout_attempt() {
   fi
 
   local target_commit
-  target_commit="$(fetch_target_commit)" || return $?
-  git checkout -f "$target_commit" || return $?
+  target_commit="$(fetch_target_commit)"
+  git checkout -f "$target_commit"
 
   if [[ "${BUILDKITE_COMMIT:-HEAD}" != "HEAD" && -n "${BUILDKITE_COMMIT:-}" ]]; then
-    verify_commit_on_branch "$target_commit" || return $?
+    verify_commit_on_branch "$target_commit"
   fi
 }
 

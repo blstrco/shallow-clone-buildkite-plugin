@@ -237,4 +237,18 @@ BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
 [[ "$(git -C "$W13" rev-parse HEAD)" == "$CROGUE" ]] || fail "t13 HEAD mismatch"
 pass "custom BUILDKITE_REFSPEC build skips branch commit verification"
 
-printf '\nAll 13 tests passed.\n'
+# 14. Missing custom BUILDKITE_REFSPEC fails even when pinned SHA exists in reused checkout
+if BUILDKITE_REPO="file://$ORIGIN" \
+  BUILDKITE_COMMIT="$CROGUE" \
+  BUILDKITE_BRANCH="main" \
+  BUILDKITE_REFSPEC="refs/heads/does-not-exist" \
+  BUILDKITE_PULL_REQUEST="false" \
+  BUILDKITE_BUILD_CHECKOUT_PATH="$W13" \
+  BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
+  BUILDKITE_CHECKOUT_ATTEMPTS="1" \
+  bash "$CHECKOUT_HOOK" >/dev/null 2>&1; then
+  fail "t14 should have failed when BUILDKITE_REFSPEC fetch fails on reused checkout"
+fi
+pass "failed BUILDKITE_REFSPEC fetch is not masked by cached local commit"
+
+printf '\nAll 14 tests passed.\n'
