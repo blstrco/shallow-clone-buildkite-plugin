@@ -193,4 +193,20 @@ if BUILDKITE_REPO="file://$ORIGIN" \
 fi
 pass "failed PR checkout exits non-zero instead of succeeding"
 
+# 11. PR build with BUILDKITE_COMMIT=HEAD fetches refs/pull/<pr>/head, not branch tip
+git -C "$SEED" checkout -q feat-pr
+commit_file "$SEED" pr-merge.txt "merge-ref" "pr ref commit"
+CPR_REF="$(git -C "$SEED" rev-parse HEAD)"
+git -C "$SEED" push -q origin "HEAD:refs/pull/42/head"
+W11="$TMP/w11"
+BUILDKITE_REPO="file://$ORIGIN" \
+BUILDKITE_COMMIT="HEAD" \
+BUILDKITE_BRANCH="feat-pr" \
+BUILDKITE_PULL_REQUEST="42" \
+BUILDKITE_BUILD_CHECKOUT_PATH="$W11" \
+BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
+  bash "$CHECKOUT_HOOK"
+[[ "$(git -C "$W11" rev-parse HEAD)" == "$CPR_REF" ]] || fail "t11 expected PR ref commit $CPR_REF, got $(git -C "$W11" rev-parse HEAD)"
+pass "PR build with BUILDKITE_COMMIT=HEAD checks out refs/pull/<pr>/head"
+
 printf '\nAll tests passed.\n'

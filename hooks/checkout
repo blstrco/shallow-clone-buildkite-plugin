@@ -118,7 +118,15 @@ fetch_target_commit() {
   fi
 
   if [[ "$commit" == "HEAD" || -z "$commit" ]]; then
-    if [[ -n "$branch" ]]; then
+    if [[ "$pr" != "false" && -n "$pr" ]]; then
+      if ! git fetch --no-tags --depth "$DEPTH" -- origin "refs/pull/${pr}/head" 2>/dev/null; then
+        if [[ -n "$branch" ]]; then
+          git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+        else
+          return 1
+        fi
+      fi
+    elif [[ -n "$branch" ]]; then
       git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
     else
       git fetch --no-tags --depth "$DEPTH" -- origin HEAD
