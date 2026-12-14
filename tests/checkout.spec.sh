@@ -209,4 +209,32 @@ BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
 [[ "$(git -C "$W11" rev-parse HEAD)" == "$CPR_REF" ]] || fail "t11 expected PR ref commit $CPR_REF, got $(git -C "$W11" rev-parse HEAD)"
 pass "PR build with BUILDKITE_COMMIT=HEAD checks out refs/pull/<pr>/head"
 
-printf '\nAll tests passed.\n'
+# 12. Pinned tag build (GitHub sets BUILDKITE_BRANCH=tag) skips branch verification
+git -C "$SEED" tag v1.0.0 "$C2"
+git -C "$SEED" push -q origin refs/tags/v1.0.0
+W12="$TMP/w12"
+BUILDKITE_REPO="file://$ORIGIN" \
+BUILDKITE_COMMIT="$C2" \
+BUILDKITE_BRANCH="v1.0.0" \
+BUILDKITE_TAG="v1.0.0" \
+BUILDKITE_PULL_REQUEST="false" \
+BUILDKITE_BUILD_CHECKOUT_PATH="$W12" \
+BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
+  bash "$CHECKOUT_HOOK"
+[[ "$(git -C "$W12" rev-parse HEAD)" == "$C2" ]] || fail "t12 HEAD mismatch"
+pass "tag build skips branch commit verification"
+
+# 13. Custom BUILDKITE_REFSPEC build skips branch verification
+W13="$TMP/w13"
+BUILDKITE_REPO="file://$ORIGIN" \
+BUILDKITE_COMMIT="$CROGUE" \
+BUILDKITE_BRANCH="main" \
+BUILDKITE_REFSPEC="refs/heads/rogue" \
+BUILDKITE_PULL_REQUEST="false" \
+BUILDKITE_BUILD_CHECKOUT_PATH="$W13" \
+BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
+  bash "$CHECKOUT_HOOK"
+[[ "$(git -C "$W13" rev-parse HEAD)" == "$CROGUE" ]] || fail "t13 HEAD mismatch"
+pass "custom BUILDKITE_REFSPEC build skips branch commit verification"
+
+printf '\nAll 13 tests passed.\n'

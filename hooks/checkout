@@ -66,6 +66,9 @@ verify_commit_on_branch() {
   if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ]]; then
     return 0
   fi
+  if [[ -n "${BUILDKITE_TAG:-}" || -n "${BUILDKITE_REFSPEC:-}" ]]; then
+    return 0
+  fi
   if [[ -z "${BUILDKITE_BRANCH:-}" ]]; then
     return 0
   fi
