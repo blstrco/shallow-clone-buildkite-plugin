@@ -1,8 +1,10 @@
 name: Shallow clone
-description: Set git-clone and git-fetch
+description: Fast shallow git checkout that skips cold on-host bare mirror clones
 requirements: ['git']
 configuration:
   properties:
     depth:
       type: number
+    reuse_mirror:
+      type: boolean
   additionalProperties: false

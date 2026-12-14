@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+DEPTH="${BUILDKITE_PLUGIN_SHALLOW_CLONE_DEPTH:-1}"
+REUSE_MIRROR="${BUILDKITE_PLUGIN_SHALLOW_CLONE_REUSE_MIRROR:-true}"
+MAX_ATTEMPTS="${BUILDKITE_CHECKOUT_ATTEMPTS:-3}"
+
+if ! [[ "$DEPTH" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid shallow-clone depth: '${DEPTH}' (must be a positive integer)" >&2
+  exit 1
+fi
+
+if [[ -z "${BUILDKITE_REPO:-}" ]]; then
+  echo "# Skipping checkout, BUILDKITE_REPO is empty"
+  exit 0
+fi
+
+CHECKOUT_DIR="${BUILDKITE_BUILD_CHECKOUT_PATH:-$(pwd)}"
+mkdir -p "$CHECKOUT_DIR"
+cd "$CHECKOUT_DIR"
+
+# Matches buildkite-agent's internal/job/checkout_mirror.go dirForRepository():
+# lowercase and replace any non-alphanumeric run with '-'.
+mirror_dir_for_repo() {
+  local repo="$1"
+  printf '%s' "$repo" \
+    | tr '[:upper:]' '[:lower:]' \
+    | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'
+}
+
+find_valid_mirror() {
+  if [[ "$REUSE_MIRROR" != "true" ]]; then
+    return 1
+  fi
+  if [[ -z "${BUILDKITE_GIT_MIRRORS_PATH:-}" ]]; then
+    return 1
+  fi
+
+  local slug mirror_dir
+  slug="$(mirror_dir_for_repo "$BUILDKITE_REPO")"
+  mirror_dir="${BUILDKITE_GIT_MIRRORS_PATH%/}/${slug}"
+
+  # Guard against absent or half-cloned mirrors (e.g. concurrent job on same host).
+  if [[ -d "$mirror_dir" ]] \
+    && [[ "$(git --git-dir "$mirror_dir" rev-parse --is-bare-repository 2>/dev/null || true)" == "true" ]] \
+    && git --git-dir "$mirror_dir" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+    printf '%s\n' "$mirror_dir"
+    return 0
+  fi
+
+  return 1
+}
+
+clean_checkout_dir() {
+  find . -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+}
+
+verify_commit_on_branch() {
+  local target_commit="$1"
+  local verification_mode="${BUILDKITE_GIT_COMMIT_VERIFICATION:-strict}"
+
+  if [[ "$verification_mode" == "off" ]]; then
+    return 0
+  fi
+  if [[ -n "${BUILDKITE_PULL_REQUEST:-}" && "${BUILDKITE_PULL_REQUEST}" != "false" ]]; then
+    return 0
+  fi
+  if [[ -z "${BUILDKITE_BRANCH:-}" ]]; then
+    return 0
+  fi
+
+  local verify_ref="refs/buildkite-agent/commit-verification-branch-tip"
+  echo "# Verifying commit \"${target_commit}\" is on branch \"${BUILDKITE_BRANCH}\""
+  git fetch --no-tags --depth 1 -- origin "+refs/heads/${BUILDKITE_BRANCH}:${verify_ref}"
+
+  if git merge-base --is-ancestor "$target_commit" "$verify_ref" 2>/dev/null; then
+    return 0
+  fi
+
+  # Commit may sit behind branch tip on a shallow checkout; deepen progressively.
+  local deepen_step
+  for deepen_step in 50 200; do
+    if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" != "true" ]]; then
+      break
+    fi
+    git fetch --no-tags --deepen="$deepen_step" -- origin "+refs/heads/${BUILDKITE_BRANCH}:${verify_ref}"
+    if git merge-base --is-ancestor "$target_commit" "$verify_ref" 2>/dev/null; then
+      return 0
+    fi
+  done
+
+  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" == "true" ]]; then
+    git fetch --no-tags --unshallow -- origin "+refs/heads/${BUILDKITE_BRANCH}:${verify_ref}"
+    if git merge-base --is-ancestor "$target_commit" "$verify_ref" 2>/dev/null; then
+      return 0
+    fi
+  fi
+
+  echo "Commit ${target_commit} is not an ancestor of branch ${BUILDKITE_BRANCH}" >&2
+  return 2
+}
+
+fetch_target_commit() {
+  local commit="${BUILDKITE_COMMIT:-HEAD}"
+  local branch="${BUILDKITE_BRANCH:-}"
+  local refspec="${BUILDKITE_REFSPEC:-}"
+  local pr="${BUILDKITE_PULL_REQUEST:-false}"
+
+  if [[ -n "$refspec" ]]; then
+    git fetch --no-tags --depth "$DEPTH" -- origin "$refspec"
+    if [[ "$commit" == "HEAD" || -z "$commit" ]]; then
+      git rev-parse FETCH_HEAD
+    else
+      printf '%s\n' "$commit"
+    fi
+    return 0
+  fi
+
+  if [[ "$commit" == "HEAD" || -z "$commit" ]]; then
+    if [[ -n "$branch" ]]; then
+      git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+    else
+      git fetch --no-tags --depth "$DEPTH" -- origin HEAD
+    fi
+    git rev-parse FETCH_HEAD
+    return 0
+  fi
+
+  if git fetch --no-tags --depth "$DEPTH" -- origin "$commit" 2>/dev/null; then
+    printf '%s\n' "$commit"
+    return 0
+  fi
+
+  # Fallback for remotes that disallow direct SHA fetch.
+  if [[ "$pr" != "false" && -n "$pr" ]]; then
+    git fetch --no-tags --depth "$DEPTH" -- origin "refs/pull/${pr}/head"
+  elif [[ -n "$branch" ]]; then
+    git fetch --no-tags --depth "$DEPTH" -- origin "refs/heads/${branch}"
+  else
+    return 1
+  fi
+  printf '%s\n' "$commit"
+}
+
+run_checkout_attempt() {
+  local mirror_dir=""
+  local used_mirror=false
+
+  if [[ ! -d .git ]]; then
+    if mirror_dir="$(find_valid_mirror)"; then
+      echo "# Reusing existing mirror read-only at ${mirror_dir}"
+      if git clone -v --no-tags --depth "$DEPTH" --reference "$mirror_dir" -- "$BUILDKITE_REPO" .; then
+        used_mirror=true
+      else
+        echo "# Warm mirror reference clone failed; falling back to direct shallow clone"
+        clean_checkout_dir
+      fi
+    fi
+
+    if [[ "$used_mirror" == "false" ]]; then
+      git init -q
+      git remote add origin "$BUILDKITE_REPO"
+    fi
+  else
+    git remote set-url origin "$BUILDKITE_REPO"
+    git clean -ffxdq
+  fi
+
+  local target_commit
+  target_commit="$(fetch_target_commit)"
+  git checkout -f "$target_commit"
+
+  if [[ "${BUILDKITE_COMMIT:-HEAD}" != "HEAD" && -n "${BUILDKITE_COMMIT:-}" ]]; then
+    verify_commit_on_branch "$target_commit"
+  fi
+}
+
+attempt=1
+while true; do
+  rc=0
+  run_checkout_attempt || rc=$?
+  if [[ "$rc" -eq 0 ]]; then
+    exit 0
+  fi
+  # rc=2 indicates commit verification failure — fail fast, do not retry.
+  if [[ "$rc" -eq 2 ]]; then
+    exit 1
+  fi
+  if [[ "$attempt" -ge "$MAX_ATTEMPTS" ]]; then
+    echo "Shallow checkout failed after ${attempt} attempts" >&2
+    exit "$rc"
+  fi
+  backoff=$((attempt * 2))
+  echo "# Shallow checkout attempt ${attempt} failed (exit ${rc}); retrying in ${backoff}s" >&2
+  clean_checkout_dir
+  sleep "$backoff"
+  attempt=$((attempt + 1))
+done
