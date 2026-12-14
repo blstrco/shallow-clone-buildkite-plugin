@@ -168,18 +168,25 @@ run_checkout_attempt() {
   fi
 
   local target_commit
-  target_commit="$(fetch_target_commit)"
-  git checkout -f "$target_commit"
+  target_commit="$(fetch_target_commit)" || return $?
+  git checkout -f "$target_commit" || return $?
 
   if [[ "${BUILDKITE_COMMIT:-HEAD}" != "HEAD" && -n "${BUILDKITE_COMMIT:-}" ]]; then
-    verify_commit_on_branch "$target_commit"
+    verify_commit_on_branch "$target_commit" || return $?
   fi
 }
 
 attempt=1
 while true; do
-  rc=0
-  run_checkout_attempt || rc=$?
+  # Run inside a standalone subshell with set +e in the parent so Bash does not
+  # suppress errexit inside run_checkout_attempt (as `fn || rc=$?` would).
+  set +e
+  (
+    set -euo pipefail
+    run_checkout_attempt
+  )
+  rc=$?
+  set -e
   if [[ "$rc" -eq 0 ]]; then
     exit 0
   fi

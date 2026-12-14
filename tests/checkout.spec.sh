@@ -179,4 +179,18 @@ BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
 [[ "$(git -C "$W8" rev-parse HEAD)" == "$C2" ]] || fail "t9 HEAD mismatch"
 pass "non-clean checkout dir cleaned and updated"
 
-printf '\nAll 9 tests passed.\n'
+# 10. Non-existent commit on a PR build fails non-zero (errexit preserved in retry loop)
+W10="$TMP/w10"
+if BUILDKITE_REPO="file://$ORIGIN" \
+  BUILDKITE_COMMIT="deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" \
+  BUILDKITE_BRANCH="feat-pr" \
+  BUILDKITE_PULL_REQUEST="42" \
+  BUILDKITE_BUILD_CHECKOUT_PATH="$W10" \
+  BUILDKITE_GIT_MIRRORS_PATH="$MIRRORS" \
+  BUILDKITE_CHECKOUT_ATTEMPTS="1" \
+  bash "$CHECKOUT_HOOK" >/dev/null 2>&1; then
+  fail "t10 should have failed for non-existent PR commit"
+fi
+pass "failed PR checkout exits non-zero instead of succeeding"
+
+printf '\nAll tests passed.\n'
